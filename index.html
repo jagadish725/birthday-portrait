@@ -3,26 +3,75 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Animated ASCII Portrait</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta name="theme-color" content="#050506" />
+  <title>Happy Birthday Bestiee ✨ Animated ASCII Portrait</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
-  <canvas id="portrait" aria-label="An animated portrait drawn with ASCII characters"></canvas>
+  <canvas id="portrait" aria-label="An animated birthday portrait drawn with ASCII characters"></canvas>
 
-  <!-- Shown only when no photo is embedded yet -->
+  <!-- Birthday Wish Banner (shown while portraits play) -->
+  <header id="wish-banner" hidden>
+    <div id="wish-title">Happy Birthday, My Dear Bestiee! ✨</div>
+    <div id="wish-subtitle">Wishing you endless smiles, laughter, and magic today and always 🎂💖</div>
+  </header>
+
+  <!-- Shown only when no photo is loaded yet -->
   <div id="welcome" hidden>
-    <h1>Animated ASCII Portrait</h1>
-    <p>Turn any photo into a living, breathing portrait made of characters.<br />
-       Your photo stays on your computer: nothing is uploaded.</p>
-    <label class="button">Choose a photo<input id="picker" type="file" accept="image/*" hidden /></label>
-    <p class="small">or drop one anywhere on this page</p>
+    <div class="badge">✨ BIRTHDAY GIFT EDITION ✨</div>
+    <h1>Happy Birthday, My Dear Bestiee!</h1>
+    <p>Choose <strong>3 to 4 photos</strong> to turn them into living, breathing ASCII portraits<br />
+       with birthday sparkles, music, and a custom offline keepsake.</p>
+    <label class="button">Choose 3–4 Photos<input id="picker" type="file" accept="image/*" multiple hidden /></label>
+    <p class="small">or drag &amp; drop multiple photos anywhere on this page</p>
+  </div>
+
+  <!-- Minimal floating playlist & gift controls -->
+  <nav id="hud" hidden aria-label="Slideshow and birthday controls">
+    <button id="btn-prev" title="Previous photo (Left Arrow)">◀</button>
+    <button id="btn-play" title="Play / Pause slideshow (Space)">❚❚</button>
+    <button id="btn-next" title="Next photo (Right Arrow)">▶</button>
+    <span id="slide-counter">1 / 1</span>
+    <span class="sep"></span>
+    <label class="hud-btn" title="Add more photos">+ Photos<input id="picker-more" type="file" accept="image/*" multiple hidden /></label>
+    <button id="btn-edit-wish" class="hud-btn" title="Edit birthday wish text">✎ Wish</button>
+    <button id="btn-clarity" class="hud-btn active" title="Toggle clear photo vs pure ASCII (V)">Clear</button>
+    <button id="btn-music" class="hud-btn" title="Play Happy Birthday song">♫ Song</button>
+    <button id="btn-confetti" class="hud-btn active" title="Toggle birthday sparkles (B)">✨</button>
+    <button id="btn-export" class="hud-btn accent" title="Download single offline HTML file with all photos inside">⬇ Offline Gift</button>
+  </nav>
+
+  <!-- Customize Wish Modal -->
+  <div id="wish-modal" hidden>
+    <div class="modal-card">
+      <h2>Customize Birthday Wish</h2>
+      <label>Headline
+        <input id="input-title" type="text" maxlength="80" />
+      </label>
+      <label>Message
+        <textarea id="input-subtitle" rows="3" maxlength="220"></textarea>
+      </label>
+      <label>Seconds per photo
+        <input id="input-seconds" type="number" min="4" max="30" step="1" />
+      </label>
+      <div class="modal-actions">
+        <button id="btn-wish-cancel" class="hud-btn">Cancel</button>
+        <button id="btn-wish-save" class="hud-btn accent">Save Wish</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" hidden></div>
 
   <script src="portrait.js"></script>
-  <!-- Your own photo + settings (created by tools/embed-photo.js, never committed) -->
+  <!-- Your own photo(s) + settings (created by tools/embed-photo.js, never committed) -->
   <script src="my-portrait.js" onerror="this.remove()"></script>
-  <script src="animated-ascii.js"></script>
+  <script src="animated-ascii.js?v=3"></script>
+  <script>
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+  </script>
 </body>
 </html>

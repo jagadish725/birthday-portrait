@@ -12,13 +12,13 @@
   "use strict";
 
   // ---------- Settings you can tweak ----------
-  // Light → dense. Plain keyboard characters, sorted by how much "ink" they use.
-  const RAMP = "  .:-~=+*?!7%8@0";   // a space means "leave this spot black"
+  // Light → dense. Smooth photographic ASCII ramp for crisp facial shading.
+  const RAMP = "  .,:;~-=+*!?#%8@0"; // a space means "leave this spot black"
   const BG_RAMP = " .,:;~-";           // characters for the drifting backdrop
   const SCRAMBLE = "!<>-_\\/[]{}=+*^?#%@$&01";
   const FONT = "'Courier New', ui-monospace, Menlo, monospace";
   const CHAR_ASPECT = 0.6;             // monospace glyph width ÷ height
-  const CHAR_SIZE = 9.5;               // character height in px: smaller = more detail
+  const CHAR_SIZE = 4.5;               // character height in px: smaller = clearer portrait detail
   const REVEAL_SECONDS = 3.4;
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -38,6 +38,35 @@
   let grain = null;
   let startTime = performance.now();
   let debug = false;
+  let clearLayer = true; // Subtle feathered photo underlay for crisp facial recognition (toggle with V)
+  let photoLayer = null;
+
+  // Birthday celebration & multi-photo playlist state
+  const bdayCfg = Object.assign(
+    {
+      title: "Happy Birthday, My Dear Bestiee! ✨",
+      subtitle: "Wishing you endless smiles, laughter, and magic today and always 🎂💖",
+      slideSeconds: 9,
+      confetti: true,
+    },
+    window.BIRTHDAY_CONFIG || {}
+  );
+  let playlist = [];       // [{ src, settings }]
+  let currentIndex = 0;
+  let isPlaying = true;
+  let confettiOn = bdayCfg.confetti !== false;
+  const PARTY_COLORS = ["#ffd166", "#ff8fab", "#bde0fe", "#caffbf", "#ffc6ff", "#fdffb6"];
+  const confetti = Array.from({ length: 55 }, () => ({
+    x: Math.random(), y: Math.random(),
+    vy: 0.04 + Math.random() * 0.08,
+    vx: (Math.random() - 0.5) * 0.03,
+    size: 2 + Math.random() * 3.5,
+    rot: Math.random() * 6.28,
+    vrot: (Math.random() - 0.5) * 3,
+    color: PARTY_COLORS[Math.floor(Math.random() * PARTY_COLORS.length)],
+    kind: Math.random() > 0.72 ? "spark" : "ribbon",
+  }));
+  const bursts = [];       // celebratory bursts on click / slide transition
 
   // Mouse: raw position, a smoothed position that glides after it, and a 0..1
   // "presence" that fades in and out so the effect never pops.
@@ -83,7 +112,7 @@
     // Portrait fills the frame height and runs off the bottom edge, like a film close-up.
     const imgAspect = image.width / image.height;
     const portraitH = W >= H ? stage.h * (imgAspect > 1 ? 1.0 : 1.1) : Math.min(stage.h * 0.9, (stage.w * 0.96) / imgAspect);
-    rows = clamp(Math.round(portraitH / CHAR_SIZE), 40, 130);   // chunky but detailed characters
+    rows = clamp(Math.round(portraitH / CHAR_SIZE), 80, 260);   // high-detail ASCII grid so face is clearly visible
     cols = Math.round((rows * imgAspect) / CHAR_ASPECT);
     cellH = portraitH / rows; cellW = cellH * CHAR_ASPECT;
     offsetX = stage.x + (stage.w - cols * cellW) / 2;
@@ -107,14 +136,8 @@
       return sum / n;
     };
 
-    // Background = transparent pixels, plus near-white pixels connected to the
-    // photo's border (flood fill), so plain white backdrops disappear too.
-    const isBackdrop = (c, r) => {
-      const j = (r * cols + c) * 4;
-      if (px[j + 3] < 200) return true;
-      const sat = Math.max(px[j], px[j + 1], px[j + 2]) - Math.min(px[j], px[j + 1], px[j + 2]);
-      return lumAt(c, r) > 0.8 && sat < 30;
-    };
+    // Keep photo background intact (only skip truly transparent pixels).
+    const isBackdrop = (c, r) => px[(r * cols + c) * 4 + 3] < 80;
     const bgMask = new Uint8Array(cols * rows);
     const stack = [];
     for (let c = 0; c < cols; c++) stack.push(c, 0, c, rows - 1);
@@ -154,11 +177,11 @@
         // Skip the background, and trim one cell off its edge to remove halos.
         if (bgAt(c, r) || bgAt(c - 1, r) || bgAt(c + 1, r) || bgAt(c, r - 1) || bgAt(c, r + 1)) continue;
         const R = px[i], G = px[i + 1], B = px[i + 2];
-        // Brightness, with local contrast boosted so hair strands and features pop.
+        // Brightness, with gentle local contrast so eyes, nose, and lips stay clear without clipping.
         const base = lumAt(c, r);
         const detail = base - localMean(c, r);
         const inHand = hand && pointInPoly(c / cols, r / rows, hand);
-        const lum = clamp(base + detail * 1.6, 0, 1);
+        const lum = clamp(base + detail * 0.7, 0, 1);
 
         const cell = { c, r, R, G, B, lum };
         // Face oval distance (1 = on the edge). Hair = darker cells outside the face.
@@ -215,9 +238,8 @@
     const lo = sorted[Math.floor(sorted.length * 0.03)] || 0, hi = sorted[Math.floor(sorted.length * 0.97)] || 1;
     for (const k of cells) if (!k.hand) k.lum = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
 
-    // Feather: how many cells each character is from the background (or the photo's edge).
-    // Characters near the edge fade out, so the portrait melts into the backdrop.
-    const FEATHER = Math.round(60 / cellH);   // ~60px soft edge, whatever the character size
+    // Soft 14px border feather so the full photo (person + background) stays sharp and clear.
+    const FEATHER = Math.max(3, Math.round(14 / cellH));
     const dist = new Float32Array(cols * rows).fill(FEATHER);
     const queue = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
@@ -244,6 +266,30 @@
         k.sAmp = active ? (0.6 + hash(k.strand, 3) * 0.9) * (0.3 + 0.7 * k.windSide) : 0.08;
       }
     }
+
+    // Build a feathered soft-edge photo layer so the clarity boost melts into the backdrop with no border.
+    const maskCanvas = document.createElement("canvas");
+    maskCanvas.width = cols; maskCanvas.height = rows;
+    const mctx = maskCanvas.getContext("2d");
+    const mImg = mctx.createImageData(cols, rows);
+    for (let i = 0; i < cols * rows; i++) {
+      const a = Math.round(smooth(0, FEATHER, dist[i]) * 255);
+      mImg.data[i * 4 + 3] = a;
+    }
+    mctx.putImageData(mImg, 0, 0);
+
+    // Full-HD soft-edge photo layer so her face & background are crystal clear.
+    const pCanvas = document.createElement("canvas");
+    const ph = Math.min(1600, Math.max(image.height, Math.round(portraitH * 2)));
+    pCanvas.height = ph;
+    pCanvas.width = Math.max(1, Math.round(ph * imgAspect));
+    const pctx = pCanvas.getContext("2d");
+    pctx.imageSmoothingEnabled = true;
+    pctx.imageSmoothingQuality = "high";
+    pctx.drawImage(image, 0, 0, pCanvas.width, pCanvas.height);
+    pctx.globalCompositeOperation = "destination-in";
+    pctx.drawImage(maskCanvas, 0, 0, pCanvas.width, pCanvas.height);
+    photoLayer = pCanvas;
 
     addFlyaways();
     applyTheme();
@@ -319,18 +365,18 @@
     document.body.dataset.theme = theme;
     for (const cell of cells) {
       const { lum, R, G, B } = cell;
-      // High contrast: shadows thin out, skin and highlights become bright solid glyphs.
-      const n = clamp(((theme === "dark" ? lum : 1 - lum) - 0.04) / 0.92, 0, 1);
+      // Balanced tonal curve so facial features stay shaded instead of solid blocks.
+      const n = clamp(((theme === "dark" ? lum : 1 - lum) - 0.02) / 0.96, 0, 1);
       // Dark hair still gets light strokes; edge characters get lighter so the outline dissolves.
-      const ink = (0.2 + 0.8 * Math.pow(n, 0.85)) * (0.45 + 0.55 * cell.fade);
+      const ink = clamp(0.06 + 0.94 * Math.pow(n, 1.15), 0, 1) * (0.45 + 0.55 * cell.fade);
       cell.ink = ink;
       cell.ch = cell.wisp || RAMP[clamp(Math.round(ink * (RAMP.length - 1)), 0, RAMP.length - 1)];
 
-      // Colour: the photo's own colour, a little more saturated, at the brightness of the tone.
-      const grey = (R + G + B) / 3, sat = 1.35;
+      // Colour: the photo's own colour, slightly enhanced, preserving full shadow-to-highlight contrast.
+      const grey = (R + G + B) / 3, sat = 1.25;
       let r = grey + (R - grey) * sat, g = grey + (G - grey) * sat, b = grey + (B - grey) * sat;
       const m = Math.max(r, g, b, 1);
-      const value = theme === "dark" ? 120 + ink * 135 : 110 - ink * 100;
+      const value = theme === "dark" ? 45 + ink * 210 : 100 - ink * 95;
       r = clamp((r / m) * value, 0, 255) | 0; g = clamp((g / m) * value, 0, 255) | 0; b = clamp((b / m) * value, 0, 255) | 0;
       cell.color = `rgb(${r},${g},${b})`;
     }
@@ -444,16 +490,28 @@
     for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 2.5) ripples.splice(i, 1);
     const rippleWorld = ripples.map((rp) => { const [x, y] = toWorld(rp.x, rp.y); return { x, y, age: t - rp.t }; });
 
-    ctx.font = `bold ${cellH * 1.1}px ${FONT}`;
+    if (clearLayer && photoLayer) {
+      const revealAlpha = smooth(0.3, REVEAL_SECONDS * 0.65, t);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.filter = "brightness(1.06) contrast(1.04)";
+      ctx.globalAlpha = revealAlpha;
+      ctx.drawImage(photoLayer, offsetX, offsetY, cols * cellW, rows * cellH);
+      ctx.restore();
+    }
+
+    ctx.font = `600 ${cellH * 1.05}px ${FONT}`;
     ctx.textBaseline = "top";
     let lastStyle = "";
     const glowing = [];   // characters to re-draw with a light overlay
+    const asciiMix = clearLayer ? 0.06 : 1.0;
 
     for (const cell of cells) {
-      // Reveal: characters scramble, then settle into place.
+      // Reveal: characters scramble, then settle cleanly into the crisp photo.
       const p = (t - cell.delay) / 0.7;
       if (p <= 0) continue;
-      let ch = cell.ch, color = cell.color, alpha = cell.fade;
+      let ch = cell.ch, color = cell.color, alpha = cell.fade * (p < 1 ? 0.78 : asciiMix);
       if (p < 1) {
         alpha *= p;
         ch = SCRAMBLE[(Math.floor(t * 30 + cell.seed * 100)) % SCRAMBLE.length];
@@ -571,9 +629,65 @@
     }
     ctx.restore();
 
-    if (dark) drawBloom(W, H);
+    if (dark && !clearLayer) drawBloom(W, H);
     drawLens(t, dark);
+    if (confettiOn && cells.length) drawBirthdayEffects(W, H, t);
     ctx.restore();
+
+    // Auto-advance playlist when 2+ photos are loaded
+    if (playlist.length > 1 && isPlaying && !calib && t >= bdayCfg.slideSeconds) {
+      nextSlide(1);
+    }
+  }
+
+  function spawnBurst(cx, cy, count = 26) {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + Math.random() * 0.35;
+      const spd = 60 + Math.random() * 190;
+      bursts.push({
+        x: cx, y: cy,
+        vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 30,
+        life: 0, maxLife: 1.1 + Math.random() * 0.7,
+        size: 2 + Math.random() * 2.5,
+        color: PARTY_COLORS[i % PARTY_COLORS.length],
+      });
+    }
+  }
+
+  function drawBirthdayEffects(W, H, t) {
+    // 1. Gentle floating birthday ribbons & sparkles
+    for (const p of confetti) {
+      const y = ((p.y + t * p.vy) % 1.08) - 0.04;
+      const x = (p.x + Math.sin(t * 1.1 + p.rot) * 0.025 + t * p.vx + 10) % 1;
+      const px = x * W, py = y * H;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(p.rot + t * p.vrot);
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = 0.65;
+      if (p.kind === "spark") {
+        ctx.fillText("✦", -p.size, -p.size);
+      } else {
+        ctx.fillRect(-p.size, -p.size * 0.45, p.size * 2, p.size * 0.9);
+      }
+      ctx.restore();
+    }
+    // 2. Click / slide-change sparkle bursts
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      b.life += 0.016;
+      if (b.life >= b.maxLife) { bursts.splice(i, 1); continue; }
+      const k = 1 - b.life / b.maxLife;
+      const bx = b.x + b.vx * b.life;
+      const by = b.y + b.vy * b.life + 90 * b.life * b.life;
+      ctx.save();
+      ctx.globalAlpha = k;
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(bx, by, b.size * k, 0, 6.283);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // Faint drifting ASCII "fog" behind the portrait, brighter inside a beam of light.
@@ -621,8 +735,8 @@
     bctx.drawImage(canvas, 0, 0, bloom.width, bloom.height);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = 0.6;
-    ctx.filter = "blur(5px)";
+    ctx.globalAlpha = 0.22;
+    ctx.filter = "blur(3px)";
     ctx.drawImage(bloom, 0, 0, W, H);
     ctx.restore();
   }
@@ -630,13 +744,13 @@
   // Finishing touches over the whole frame: vignette, film grain, fade from black.
   function drawLens(t, dark) {
     const S = stage, cx = S.x + S.w / 2, cy = S.y + S.h / 2;
-    const vig = ctx.createRadialGradient(cx, cy, S.h * 0.45, cx, cy, S.w * 0.66);
+    const vig = ctx.createRadialGradient(cx, cy, S.h * 0.58, cx, cy, S.w * 0.78);
     vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, dark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.25)");
+    vig.addColorStop(1, dark ? (clearLayer ? "rgba(0,0,0,0.12)" : "rgba(0,0,0,0.22)") : "rgba(0,0,0,0.10)");
     ctx.fillStyle = vig;
     ctx.fillRect(S.x, S.y, S.w, S.h);
 
-    if (grain) {
+    if (grain && !clearLayer) {
       ctx.save();
       ctx.globalAlpha = dark ? 0.05 : 0.06;
       ctx.globalCompositeOperation = "overlay";
@@ -662,29 +776,272 @@
     img.src = src;
   }
 
-  // ---------- Choosing a photo in the browser ----------
-  // Nothing is uploaded anywhere: the photo is read and drawn right here on your computer.
+  // ---------- Choosing multiple photos & Birthday Playlist ----------
   const welcome = document.getElementById("welcome");
   const toast = document.getElementById("toast");
+  const wishBanner = document.getElementById("wish-banner");
+  const wishTitleEl = document.getElementById("wish-title");
+  const wishSubEl = document.getElementById("wish-subtitle");
+  const hud = document.getElementById("hud");
+  const slideCounter = document.getElementById("slide-counter");
+  const btnPrev = document.getElementById("btn-prev");
+  const btnPlay = document.getElementById("btn-play");
+  const btnNext = document.getElementById("btn-next");
+  const btnEditWish = document.getElementById("btn-edit-wish");
+  const btnClarity = document.getElementById("btn-clarity");
+  const btnMusic = document.getElementById("btn-music");
+  const btnConfetti = document.getElementById("btn-confetti");
+  const btnExport = document.getElementById("btn-export");
+  const wishModal = document.getElementById("wish-modal");
+  const inputTitle = document.getElementById("input-title");
+  const inputSub = document.getElementById("input-subtitle");
+  const inputSecs = document.getElementById("input-seconds");
   const showToast = (html) => { toast.innerHTML = html; toast.hidden = !html; };
 
-  function loadFile(file) {
-    if (!file || !file.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      // A new photo: keep the wind/clothing defaults, but eyes and hand are unknown until set up.
-      const base = window.PORTRAIT_SETTINGS || {};
-      load(reader.result, { face: base.face || { x: 0.5, y: 0.42, w: 0.18, h: 0.28 }, wind: base.wind });
-      if (welcome) welcome.hidden = true;
-      showToast("Photo loaded. Press <b>C</b> and click your eyes and chin to switch on blinking and eye-tracking.");
-      setTimeout(() => { if (!calib) showToast(""); }, 8000);
-    };
-    reader.readAsDataURL(file);
+  function renderWishBanner() {
+    if (wishTitleEl) wishTitleEl.textContent = bdayCfg.title;
+    if (wishSubEl) wishSubEl.textContent = bdayCfg.subtitle;
   }
+
+  function updateHud() {
+    if (!hud) return;
+    hud.hidden = playlist.length === 0;
+    if (wishBanner) wishBanner.hidden = playlist.length === 0;
+    if (slideCounter) slideCounter.textContent = `${currentIndex + 1} / ${Math.max(1, playlist.length)}`;
+    if (btnPlay) btnPlay.textContent = isPlaying ? "❚❚" : "▶";
+    if (btnClarity) btnClarity.classList.toggle("active", clearLayer);
+    if (btnConfetti) btnConfetti.classList.toggle("active", confettiOn);
+  }
+
+  function showSlide(index) {
+    if (!playlist.length) return;
+    currentIndex = (index + playlist.length) % playlist.length;
+    const item = playlist[currentIndex];
+    updateHud();
+    if (confettiOn) spawnBurst(window.innerWidth * 0.5, window.innerHeight * 0.28, 28);
+    load(item.src, item.settings);
+  }
+
+  function nextSlide(dir = 1) {
+    if (playlist.length <= 1) { startTime = performance.now(); return; }
+    showSlide(currentIndex + dir);
+  }
+
+  // Compress oversized mobile photos cleanly so 3-4 photos run fast & export compactly
+  function readAndFitImage(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const tmp = new Image();
+        tmp.onload = () => {
+          const maxDim = 1500;
+          if (tmp.width <= maxDim && tmp.height <= maxDim) { resolve(reader.result); return; }
+          const scale = maxDim / Math.max(tmp.width, tmp.height);
+          const c = document.createElement("canvas");
+          c.width = Math.round(tmp.width * scale);
+          c.height = Math.round(tmp.height * scale);
+          c.getContext("2d").drawImage(tmp, 0, 0, c.width, c.height);
+          resolve(c.toDataURL("image/jpeg", 0.92));
+        };
+        tmp.onerror = () => resolve(reader.result);
+        tmp.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addFiles(fileList) {
+    const imgs = Array.from(fileList || []).filter((f) => f && f.type.startsWith("image/"));
+    if (!imgs.length) return;
+    const base = window.PORTRAIT_SETTINGS || {};
+    const firstNewIdx = playlist.length;
+    for (const file of imgs) {
+      const src = await readAndFitImage(file);
+      playlist.push({
+        src,
+        settings: { face: base.face || { x: 0.5, y: 0.42, w: 0.18, h: 0.28 }, wind: base.wind },
+      });
+    }
+    if (welcome) welcome.hidden = true;
+    showSlide(firstNewIdx);
+    if (!musicOn) setMusic(true);
+    showToast(
+      `Loaded ${imgs.length} photo${imgs.length > 1 ? "s" : ""} (${playlist.length} total)! ` +
+      `Click <b>⬇ Offline Gift</b> anytime to save a standalone offline HTML file.`
+    );
+    setTimeout(() => { if (!calib) showToast(""); }, 6000);
+  }
+
   window.addEventListener("dragover", (e) => e.preventDefault());
-  window.addEventListener("drop", (e) => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+  window.addEventListener("drop", (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
   const picker = document.getElementById("picker");
-  if (picker) picker.addEventListener("change", () => loadFile(picker.files[0]));
+  if (picker) picker.addEventListener("change", () => { addFiles(picker.files); picker.value = ""; });
+  const pickerMore = document.getElementById("picker-more");
+  if (pickerMore) pickerMore.addEventListener("change", () => { addFiles(pickerMore.files); pickerMore.value = ""; });
+
+  if (btnPrev) btnPrev.addEventListener("click", () => nextSlide(-1));
+  if (btnNext) btnNext.addEventListener("click", () => nextSlide(1));
+  if (btnPlay) btnPlay.addEventListener("click", () => { isPlaying = !isPlaying; updateHud(); });
+  if (btnClarity) btnClarity.addEventListener("click", () => { clearLayer = !clearLayer; updateHud(); });
+  if (btnConfetti) btnConfetti.addEventListener("click", () => { confettiOn = !confettiOn; updateHud(); });
+
+  // Wish editor modal
+  if (btnEditWish) btnEditWish.addEventListener("click", () => {
+    if (inputTitle) inputTitle.value = bdayCfg.title;
+    if (inputSub) inputSub.value = bdayCfg.subtitle;
+    if (inputSecs) inputSecs.value = bdayCfg.slideSeconds;
+    if (wishModal) wishModal.hidden = false;
+  });
+  const btnWishCancel = document.getElementById("btn-wish-cancel");
+  const btnWishSave = document.getElementById("btn-wish-save");
+  if (btnWishCancel) btnWishCancel.addEventListener("click", () => { wishModal.hidden = true; });
+  if (btnWishSave) btnWishSave.addEventListener("click", () => {
+    bdayCfg.title = (inputTitle?.value || "").trim() || bdayCfg.title;
+    bdayCfg.subtitle = (inputSub?.value || "").trim() || bdayCfg.subtitle;
+    bdayCfg.slideSeconds = clamp(Number(inputSecs?.value) || 9, 4, 30);
+    renderWishBanner();
+    wishModal.hidden = true;
+  });
+
+  // Proper Happy Birthday song (F Major, scheduled cleanly with Web Audio API + warm chords)
+  let audioCtx = null, musicTimer = null, musicOn = false;
+  // [melodyHz, durationSec, optionalChordHzArray]
+  const HAPPY_BDAY_SCORE = [
+    // "Hap-py Birth-day to you"
+    [261.63, 0.36, [174.61, 220.00]], [261.63, 0.18],
+    [293.66, 0.54], [261.63, 0.54], [349.23, 0.54, [174.61, 220.00]],
+    [329.63, 1.08, [130.81, 196.00, 233.08]],
+    // "Hap-py Birth-day to you"
+    [261.63, 0.36], [261.63, 0.18],
+    [293.66, 0.54, [130.81, 196.00, 233.08]], [261.63, 0.54], [392.00, 0.54],
+    [349.23, 1.08, [174.61, 220.00, 261.63]],
+    // "Hap-py Birth-day dear Bes-tiee"
+    [261.63, 0.36], [261.63, 0.18],
+    [523.25, 0.54, [174.61, 220.00]], [440.00, 0.54], [349.23, 0.54],
+    [329.63, 0.54, [233.08, 293.66]], [293.66, 1.08],
+    // "Hap-py Birth-day to you!"
+    [466.16, 0.36, [233.08, 293.66]], [466.16, 0.18],
+    [440.00, 0.54, [174.61, 261.63]], [349.23, 0.54], [392.00, 0.54, [130.81, 233.08]],
+    [349.23, 1.35, [174.61, 220.00, 261.63]],
+  ];
+
+  function triggerTone(freq, when, dur, vol, type) {
+    if (!audioCtx || !musicOn) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, when);
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.linearRampToValueAtTime(vol, when + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + dur * 0.96);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(when);
+    osc.stop(when + dur + 0.02);
+  }
+
+  function scheduleBirthdaySong() {
+    if (!musicOn || !audioCtx) return;
+    let cursor = audioCtx.currentTime + 0.05;
+    let totalDur = 0;
+    for (const [freq, dur, chord] of HAPPY_BDAY_SCORE) {
+      triggerTone(freq, cursor, dur * 1.15, 0.14, "sine");       // sweet bell fundamental
+      triggerTone(freq * 2, cursor, dur * 0.55, 0.035, "sine"); // soft octave sparkle
+      if (chord) {
+        for (const chHz of chord) {
+          triggerTone(chHz, cursor, dur * 1.8, 0.04, "triangle"); // warm accompaniment chord
+        }
+      }
+      cursor += dur;
+      totalDur += dur;
+    }
+    musicTimer = setTimeout(scheduleBirthdaySong, totalDur * 1000 + 450);
+  }
+
+  function setMusic(enabled) {
+    musicOn = enabled;
+    if (btnMusic) {
+      btnMusic.classList.toggle("active", musicOn);
+      btnMusic.textContent = musicOn ? "♫ Playing" : "♫ Song";
+    }
+    if (musicTimer) { clearTimeout(musicTimer); musicTimer = null; }
+    if (musicOn) {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      scheduleBirthdaySong();
+    } else if (audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+  }
+  if (btnMusic) btnMusic.addEventListener("click", () => setMusic(!musicOn));
+
+  // Export all 3-4 photos + wish + app into ONE standalone offline HTML file
+  async function exportOfflineGift() {
+    if (!playlist.length) return;
+    showToast("Packaging offline birthday gift HTML...");
+    let cssText = "", jsText = "";
+    try {
+      [cssText, jsText] = await Promise.all([
+        fetch("./style.css").then((r) => r.text()),
+        fetch("./animated-ascii.js").then((r) => r.text()),
+      ]);
+    } catch {
+      for (const sheet of document.styleSheets) {
+        try { cssText += Array.from(sheet.cssRules).map((r) => r.cssText).join("\n"); } catch {}
+      }
+      const inlineApp = document.getElementById("embedded-ascii-js");
+      if (inlineApp) jsText = inlineApp.textContent;
+    }
+    if (!jsText) {
+      showToast("Open via <b>http://127.0.0.1:5500</b> (or deploy) to use 1-click Offline Gift download, or run <code>node tools/embed-photo.js pic1.jpg pic2.jpg pic3.jpg</code>.");
+      return;
+    }
+    const safeJson = (v) => JSON.stringify(v).replace(/<\/script/gi, "<\\/script");
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${bdayCfg.title.replace(/</g, "&lt;")}</title>
+  <style>${cssText}</style>
+</head>
+<body>
+  <canvas id="portrait" aria-label="Animated Birthday ASCII Portrait"></canvas>
+  <header id="wish-banner" hidden>
+    <div id="wish-title"></div>
+    <div id="wish-subtitle"></div>
+  </header>
+  <div id="welcome" hidden></div>
+  <nav id="hud" hidden>
+    <button id="btn-prev" title="Previous photo">◀</button>
+    <button id="btn-play" title="Play / Pause">❚❚</button>
+    <button id="btn-next" title="Next photo">▶</button>
+    <span id="slide-counter">1 / 1</span>
+    <span class="sep"></span>
+    <button id="btn-clarity" class="hud-btn active" title="Toggle clear photo vs pure ASCII (V)">Clear</button>
+    <button id="btn-music" class="hud-btn" title="Play Happy Birthday song">♫ Song</button>
+    <button id="btn-confetti" class="hud-btn active" title="Toggle sparkles (B)">✨</button>
+  </nav>
+  <div id="toast" hidden></div>
+  <script>
+    window.PORTRAIT_SETTINGS = ${safeJson(window.PORTRAIT_SETTINGS || {})};
+    window.BIRTHDAY_CONFIG = ${safeJson(bdayCfg)};
+    window.PORTRAIT_PLAYLIST = ${safeJson(playlist)};
+  </script>
+  <script id="embedded-ascii-js">${jsText.replace(/<\/script/gi, "<\\/script")}</script>
+</body>
+</html>`;
+    const blob = new Blob([html], { type: "text/html" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "happy-birthday-bestiee.html";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    showToast("Downloaded <b>happy-birthday-bestiee.html</b>! Double-click it anytime — runs 100% offline.");
+    setTimeout(() => showToast(""), 6000);
+  }
+  if (btnExport) btnExport.addEventListener("click", exportOfflineGift);
 
   // ---------- Set-up mode (press C): click left eye, right eye, chin ----------
   let calib = null;
@@ -709,6 +1066,7 @@
     const eyesSet = [{ x: r3(lx), y: r3(ly), w: ew, h: eh }, { x: r3(rx), y: r3(ry), w: ew, h: eh }];
     const faceSet = { x: r3((lx + rx) / 2), y: r3(eyeY + (chinY - eyeY) * 0.25), w: r3(dx), h: r3((chinY - eyeY) * 0.83) };
     settings = Object.assign({}, settings, { eyes: eyesSet, face: faceSet });
+    if (playlist[currentIndex]) playlist[currentIndex].settings = settings;
     calib = null;
     build();
     const code = `eyes: [\n    ${JSON.stringify(eyesSet[0])},\n    ${JSON.stringify(eyesSet[1])}\n  ],\n  face: ${JSON.stringify(faceSet)},`
@@ -729,13 +1087,15 @@
   document.addEventListener("pointerleave", () => { mouse.active = false; });
   window.addEventListener("blur", () => { mouse.active = false; });
   window.addEventListener("pointerdown", (e) => {
-    if (e.target.closest && e.target.closest("#welcome, #toast pre")) return;
+    if (e.target.closest && e.target.closest("#welcome, #hud, #wish-modal, #toast pre")) return;
     if (calib && calib.done) { calib = null; showToast(""); return; }
     if (calib) { calibClick(e.clientX, e.clientY); return; }
     setMouse(e.clientX, e.clientY);
     ripples.push({ x: e.clientX, y: e.clientY, t: (performance.now() - startTime) / 1000 });
+    if (confettiOn) spawnBurst(e.clientX, e.clientY, 18);
   });
   window.addEventListener("keydown", (e) => {
+    if (wishModal && !wishModal.hidden) return;
     const k = e.key.toLowerCase();
     if (k === "t") { theme = theme === "dark" ? "paper" : "dark"; localStorage.setItem("ascii-theme", theme); applyTheme(); }
     if (k === "s") {   // save the current frame
@@ -748,14 +1108,29 @@
     }
     if (k === "r") startTime = performance.now();
     if (k === "d") debug = !debug;
+    if (k === "v") { clearLayer = !clearLayer; updateHud(); }
+    if (k === "b") { confettiOn = !confettiOn; updateHud(); }
+    if (k === " " && playlist.length) { e.preventDefault(); isPlaying = !isPlaying; updateHud(); }
+    if (e.key === "ArrowRight" && playlist.length) nextSlide(1);
+    if (e.key === "ArrowLeft" && playlist.length) nextSlide(-1);
     if (k === "c") startCalib();
     if (k === "escape" && calib) { calib = null; showToast(""); }
   });
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(build, 150); });
 
+  renderWishBanner();
   build();   // size the canvas right away, even before a photo is chosen
-  if (window.PORTRAIT_SRC) load(window.PORTRAIT_SRC);
-  else if (welcome) welcome.hidden = false;   // no photo yet: show the "choose a photo" screen
+  if (Array.isArray(window.PORTRAIT_PLAYLIST) && window.PORTRAIT_PLAYLIST.length) {
+    playlist = window.PORTRAIT_PLAYLIST.map((item) =>
+      typeof item === "string" ? { src: item, settings: window.PORTRAIT_SETTINGS || {} } : item
+    );
+    showSlide(0);
+  } else if (window.PORTRAIT_SRC) {
+    playlist = [{ src: window.PORTRAIT_SRC, settings: window.PORTRAIT_SETTINGS || {} }];
+    showSlide(0);
+  } else if (welcome) {
+    welcome.hidden = false;
+  }
   requestAnimationFrame(frame);
 })();

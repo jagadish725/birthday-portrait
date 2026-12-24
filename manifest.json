@@ -1,0 +1,8 @@
+{
+  "name": "Happy Birthday Bestiee - Animated ASCII Portrait",
+  "short_name": "ASCII Birthday",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#050506",
+  "theme_color": "#050506"
+}
